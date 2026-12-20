@@ -1,0 +1,181 @@
+name: DocumentPolicyAgentGuardrails
+description: Verify human RBAC/ABAC and multi-role Agent Substrate EFFECT_DENY guardrails
+
+principals:
+  alice:
+    id: alice
+    roles:
+      - admin
+    attr:
+      department: engineering
+
+  bob:
+    id: bob
+    roles:
+      - editor
+    attr:
+      department: engineering
+
+  charlie:
+    id: charlie
+    roles:
+      - viewer
+    attr:
+      department: sales
+
+  eng_agent:
+    id: service-account-agent-demo-engineering
+    roles:
+      - agent
+      - editor
+    attr:
+      department: engineering
+      workload_identity: "true"
+      agent_runtime: agent-substrate
+      client_id: agent-demo-engineering
+
+  admin_agent:
+    id: service-account-admin-agent
+    roles:
+      - agent
+      - admin
+    attr:
+      department: engineering
+      workload_identity: "true"
+      agent_runtime: agent-substrate
+
+  unverified_agent:
+    id: service-account-unverified-agent
+    roles:
+      - agent
+      - editor
+    attr:
+      department: engineering
+
+resources:
+  doc_eng:
+    kind: document
+    id: doc-eng-1
+    attr:
+      department: engineering
+
+  doc_sales:
+    kind: document
+    id: doc-sales-1
+    attr:
+      department: sales
+
+  doc_fin:
+    kind: document
+    id: doc-fin-1
+    attr:
+      department: finance
+
+tests:
+  - name: Human users retain standard RBAC and ABAC access
+    input:
+      principals:
+        - alice
+        - bob
+        - charlie
+      resources:
+        - doc_eng
+        - doc_sales
+      actions:
+        - read
+        - update
+        - delete
+    expected:
+      - principal: alice
+        resource: doc_eng
+        actions:
+          read: EFFECT_ALLOW
+          update: EFFECT_ALLOW
+          delete: EFFECT_ALLOW
+      - principal: alice
+        resource: doc_sales
+        actions:
+          read: EFFECT_ALLOW
+          update: EFFECT_ALLOW
+          delete: EFFECT_ALLOW
+      - principal: bob
+        resource: doc_eng
+        actions:
+          read: EFFECT_ALLOW
+          update: EFFECT_ALLOW
+          delete: EFFECT_DENY
+      - principal: bob
+        resource: doc_sales
+        actions:
+          read: EFFECT_ALLOW
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+      - principal: charlie
+        resource: doc_eng
+        actions:
+          read: EFFECT_ALLOW
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+      - principal: charlie
+        resource: doc_sales
+        actions:
+          read: EFFECT_ALLOW
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+
+  - name: Verified engineering agent is restricted to engineering and cannot delete
+    input:
+      principals:
+        - eng_agent
+      resources:
+        - doc_eng
+        - doc_sales
+        - doc_fin
+      actions:
+        - read
+        - update
+        - delete
+    expected:
+      - principal: eng_agent
+        resource: doc_eng
+        actions:
+          read: EFFECT_ALLOW
+          update: EFFECT_ALLOW
+          delete: EFFECT_DENY
+      - principal: eng_agent
+        resource: doc_sales
+        actions:
+          read: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+      - principal: eng_agent
+        resource: doc_fin
+        actions:
+          read: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+
+  - name: Agent guardrails override admin role and block unverified agents
+    input:
+      principals:
+        - admin_agent
+        - unverified_agent
+      resources:
+        - doc_eng
+      actions:
+        - read
+        - update
+        - delete
+    expected:
+      - principal: admin_agent
+        resource: doc_eng
+        actions:
+          read: EFFECT_ALLOW
+          update: EFFECT_ALLOW
+          delete: EFFECT_DENY
+      - principal: unverified_agent
+        resource: doc_eng
+        actions:
+          read: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY

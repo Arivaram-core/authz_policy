@@ -6,34 +6,48 @@ resourcePolicy:
     - common_roles
   rules:
     # ------------------------------------------------------------------
-    # Agent Substrate guardrails (EFFECT_DENY always overrides ALLOW)
+    # Agent Substrate guardrails
+    #
+    # IMPORTANT: In Cerbos, EFFECT_DENY overrides EFFECT_ALLOW per role.
+    # For multi-role principals (e.g. ["agent", "editor"]), using
+    # roles: ["*"] with `'agent' in request.principal.roles` ensures
+    # these guardrails override every role the agent holds.
     # ------------------------------------------------------------------
     # 1. Never allow autonomous agents to delete documents
     - actions: ["delete"]
       effect: EFFECT_DENY
       roles:
-        - agent
+        - "*"
+      condition:
+        match:
+          expr: "'agent' in request.principal.roles"
 
     # 2. Require verified Agent Substrate workload identity claims
     - actions: ["*"]
       effect: EFFECT_DENY
       roles:
-        - agent
+        - "*"
       condition:
         match:
-          any:
+          all:
             of:
-              - expr: "!('workload_identity' in request.principal.attr) || request.principal.attr.workload_identity != 'true'"
-              - expr: "!('agent_runtime' in request.principal.attr) || request.principal.attr.agent_runtime != 'agent-substrate'"
+              - expr: "'agent' in request.principal.roles"
+              - any:
+                  of:
+                    - expr: "!('workload_identity' in request.principal.attr) || request.principal.attr.workload_identity != 'true'"
+                    - expr: "!('agent_runtime' in request.principal.attr) || request.principal.attr.agent_runtime != 'agent-substrate'"
 
     # 3. Restrict agent read/update strictly to matching department
     - actions: ["read", "update"]
       effect: EFFECT_DENY
       roles:
-        - agent
+        - "*"
       condition:
         match:
-          expr: "!('department' in request.resource.attr) || !('department' in request.principal.attr) || request.resource.attr.department != request.principal.attr.department"
+          all:
+            of:
+              - expr: "'agent' in request.principal.roles"
+              - expr: "!('department' in request.resource.attr) || !('department' in request.principal.attr) || request.resource.attr.department != request.principal.attr.department"
 
     # ------------------------------------------------------------------
     # Standard role-based & attribute-based allow rules
