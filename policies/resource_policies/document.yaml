@@ -5,6 +5,39 @@ resourcePolicy:
   importDerivedRoles:
     - common_roles
   rules:
+    # ------------------------------------------------------------------
+    # Agent Substrate guardrails (EFFECT_DENY always overrides ALLOW)
+    # ------------------------------------------------------------------
+    # 1. Never allow autonomous agents to delete documents
+    - actions: ["delete"]
+      effect: EFFECT_DENY
+      roles:
+        - agent
+
+    # 2. Require verified Agent Substrate workload identity claims
+    - actions: ["*"]
+      effect: EFFECT_DENY
+      roles:
+        - agent
+      condition:
+        match:
+          any:
+            of:
+              - expr: "!('workload_identity' in request.principal.attr) || request.principal.attr.workload_identity != 'true'"
+              - expr: "!('agent_runtime' in request.principal.attr) || request.principal.attr.agent_runtime != 'agent-substrate'"
+
+    # 3. Restrict agent read/update strictly to matching department
+    - actions: ["read", "update"]
+      effect: EFFECT_DENY
+      roles:
+        - agent
+      condition:
+        match:
+          expr: "!('department' in request.resource.attr) || !('department' in request.principal.attr) || request.resource.attr.department != request.principal.attr.department"
+
+    # ------------------------------------------------------------------
+    # Standard role-based & attribute-based allow rules
+    # ------------------------------------------------------------------
     - actions: ["*"]
       effect: EFFECT_ALLOW
       roles:
