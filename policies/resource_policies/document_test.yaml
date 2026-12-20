@@ -52,6 +52,118 @@ principals:
     attr:
       department: engineering
 
+  alice_via_parent:
+    id: alice
+    roles:
+      - admin
+    attr:
+      department: engineering
+      is_delegated: true
+      delegation_depth: 1
+      actor_chain: ["agent-parent"]
+      actor_tiers: ["parent"]
+      actor_roles: ["editor"]
+      actor_departments: ["engineering"]
+      leaf_actor: agent-parent
+      leaf_actor_tier: parent
+      all_actors_verified: true
+
+  alice_via_parent_child:
+    id: alice
+    roles:
+      - admin
+    attr:
+      department: engineering
+      is_delegated: true
+      delegation_depth: 2
+      actor_chain: ["agent-parent", "agent-child"]
+      actor_tiers: ["parent", "child"]
+      actor_roles: ["editor", "editor"]
+      actor_departments: ["engineering", "engineering"]
+      leaf_actor: agent-child
+      leaf_actor_tier: child
+      all_actors_verified: true
+
+  alice_via_parent_child_grandchild:
+    id: alice
+    roles:
+      - admin
+    attr:
+      department: engineering
+      is_delegated: true
+      delegation_depth: 3
+      actor_chain: ["agent-parent", "agent-child", "agent-grandchild"]
+      actor_tiers: ["parent", "child", "grandchild"]
+      actor_roles: ["editor", "editor", "viewer"]
+      actor_departments: ["engineering", "engineering", "engineering"]
+      leaf_actor: agent-grandchild
+      leaf_actor_tier: grandchild
+      all_actors_verified: true
+
+  bob_via_cross_dept_actor:
+    id: bob
+    roles:
+      - editor
+    attr:
+      department: engineering
+      is_delegated: true
+      delegation_depth: 1
+      actor_chain: ["agent-sales"]
+      actor_tiers: ["parent"]
+      actor_roles: ["editor"]
+      actor_departments: ["sales"]
+      leaf_actor: agent-sales
+      leaf_actor_tier: parent
+      all_actors_verified: true
+
+  over_depth_4:
+    id: alice
+    roles:
+      - admin
+    attr:
+      department: engineering
+      is_delegated: true
+      delegation_depth: 4
+      actor_chain: ["a1", "a2", "a3", "a4"]
+      actor_tiers: ["parent", "child", "grandchild", "grandchild"]
+      actor_roles: ["editor", "editor", "editor", "editor"]
+      actor_departments: ["engineering", "engineering", "engineering", "engineering"]
+      leaf_actor: a4
+      leaf_actor_tier: grandchild
+      all_actors_verified: true
+
+  unverified_actor_chain:
+    id: alice
+    roles:
+      - admin
+    attr:
+      department: engineering
+      is_delegated: true
+      delegation_depth: 1
+      actor_chain: ["agent-parent"]
+      actor_tiers: ["parent"]
+      actor_roles: ["editor"]
+      actor_departments: ["engineering"]
+      leaf_actor: agent-parent
+      leaf_actor_tier: parent
+      all_actors_verified: false
+
+  charlie_via_parent_editor:
+    id: charlie
+    roles:
+      - viewer
+    attr:
+      department: engineering
+      is_delegated: true
+      delegation_depth: 1
+      actor_chain: ["agent-parent"]
+      actor_tiers: ["parent"]
+      actor_roles: ["editor"]
+      actor_departments: ["engineering"]
+      leaf_actor: agent-parent
+      leaf_actor_tier: parent
+      all_actors_verified: true
+
 resources:
   doc_eng:
     kind: document
@@ -177,5 +289,127 @@ tests:
         resource: doc_eng
         actions:
           read: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+
+  - name: OBO 1-hop and 2-hop allow eng read/create/update but deny delete and cross-dept
+    input:
+      principals:
+        - alice_via_parent
+        - alice_via_parent_child
+      resources:
+        - doc_eng
+        - doc_sales
+      actions:
+        - read
+        - create
+        - update
+        - delete
+    expected:
+      - principal: alice_via_parent
+        resource: doc_eng
+        actions:
+          read: EFFECT_ALLOW
+          create: EFFECT_ALLOW
+          update: EFFECT_ALLOW
+          delete: EFFECT_DENY
+      - principal: alice_via_parent
+        resource: doc_sales
+        actions:
+          read: EFFECT_DENY
+          create: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+      - principal: alice_via_parent_child
+        resource: doc_eng
+        actions:
+          read: EFFECT_ALLOW
+          create: EFFECT_ALLOW
+          update: EFFECT_ALLOW
+          delete: EFFECT_DENY
+      - principal: alice_via_parent_child
+        resource: doc_sales
+        actions:
+          read: EFFECT_DENY
+          create: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+
+  - name: OBO 3-hop grandchild viewer and viewer subject intersect to read-only
+    input:
+      principals:
+        - alice_via_parent_child_grandchild
+        - charlie_via_parent_editor
+      resources:
+        - doc_eng
+        - doc_sales
+      actions:
+        - read
+        - create
+        - update
+        - delete
+    expected:
+      - principal: alice_via_parent_child_grandchild
+        resource: doc_eng
+        actions:
+          read: EFFECT_ALLOW
+          create: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+      - principal: alice_via_parent_child_grandchild
+        resource: doc_sales
+        actions:
+          read: EFFECT_DENY
+          create: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+      - principal: charlie_via_parent_editor
+        resource: doc_eng
+        actions:
+          read: EFFECT_ALLOW
+          create: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+      - principal: charlie_via_parent_editor
+        resource: doc_sales
+        actions:
+          read: EFFECT_DENY
+          create: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+
+  - name: OBO blocks cross-dept actors, over-depth chains, and unverified actor chains
+    input:
+      principals:
+        - bob_via_cross_dept_actor
+        - over_depth_4
+        - unverified_actor_chain
+      resources:
+        - doc_eng
+      actions:
+        - read
+        - create
+        - update
+        - delete
+    expected:
+      - principal: bob_via_cross_dept_actor
+        resource: doc_eng
+        actions:
+          read: EFFECT_DENY
+          create: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+      - principal: over_depth_4
+        resource: doc_eng
+        actions:
+          read: EFFECT_DENY
+          create: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+      - principal: unverified_actor_chain
+        resource: doc_eng
+        actions:
+          read: EFFECT_DENY
+          create: EFFECT_DENY
           update: EFFECT_DENY
           delete: EFFECT_DENY

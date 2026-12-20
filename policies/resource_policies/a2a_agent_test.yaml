@@ -1,0 +1,202 @@
+name: A2AAgentPolicyTests
+description: Verify A2A multi-agent hierarchy (parent -> child -> grandchild), cycle prevention, and department isolation
+
+principals:
+  alice_human:
+    id: alice
+    roles: [admin]
+    attr:
+      department: engineering
+
+  bob_human:
+    id: bob
+    roles: [editor]
+    attr:
+      department: engineering
+
+  parent_obo:
+    id: alice
+    roles: [admin]
+    attr:
+      department: engineering
+      is_delegated: true
+      delegation_depth: 1
+      actor_chain: ["agent-parent"]
+      actor_tiers: ["parent"]
+      actor_roles: ["editor"]
+      actor_departments: ["engineering"]
+      leaf_actor: agent-parent
+      leaf_actor_tier: parent
+      all_actors_verified: true
+
+  child_obo:
+    id: alice
+    roles: [admin]
+    attr:
+      department: engineering
+      is_delegated: true
+      delegation_depth: 2
+      actor_chain: ["agent-parent", "agent-child"]
+      actor_tiers: ["parent", "child"]
+      actor_roles: ["editor", "editor"]
+      actor_departments: ["engineering", "engineering"]
+      leaf_actor: agent-child
+      leaf_actor_tier: child
+      all_actors_verified: true
+
+  grandchild_obo:
+    id: alice
+    roles: [admin]
+    attr:
+      department: engineering
+      is_delegated: true
+      delegation_depth: 3
+      actor_chain: ["agent-parent", "agent-child", "agent-grandchild"]
+      actor_tiers: ["parent", "child", "grandchild"]
+      actor_roles: ["editor", "editor", "viewer"]
+      actor_departments: ["engineering", "engineering", "engineering"]
+      leaf_actor: agent-grandchild
+      leaf_actor_tier: grandchild
+      all_actors_verified: true
+
+  parent_obo_cross_dept:
+    id: alice
+    roles: [admin]
+    attr:
+      department: engineering
+      is_delegated: true
+      delegation_depth: 1
+      actor_chain: ["agent-sales"]
+      actor_tiers: ["parent"]
+      actor_roles: ["editor"]
+      actor_departments: ["sales"]
+      leaf_actor: agent-sales
+      leaf_actor_tier: parent
+      all_actors_verified: true
+
+  over_depth_4:
+    id: alice
+    roles: [admin]
+    attr:
+      department: engineering
+      is_delegated: true
+      delegation_depth: 4
+      actor_chain: ["a1", "a2", "a3", "a4"]
+      actor_tiers: ["parent", "child", "grandchild", "grandchild"]
+      actor_roles: ["editor", "editor", "editor", "editor"]
+      actor_departments: ["engineering", "engineering", "engineering", "engineering"]
+      leaf_actor: a4
+      leaf_actor_tier: grandchild
+      all_actors_verified: true
+
+resources:
+  agent_parent_eng:
+    kind: a2a_agent
+    id: agent-parent
+    attr:
+      agent_name: agent-parent
+      agent_tier: parent
+      department: engineering
+
+  agent_child_eng:
+    kind: a2a_agent
+    id: agent-child
+    attr:
+      agent_name: agent-child
+      agent_tier: child
+      department: engineering
+
+  agent_grandchild_eng:
+    kind: a2a_agent
+    id: agent-grandchild
+    attr:
+      agent_name: agent-grandchild
+      agent_tier: grandchild
+      department: engineering
+
+  agent_child_sales:
+    kind: a2a_agent
+    id: agent-child-sales
+    attr:
+      agent_name: agent-child-sales
+      agent_tier: child
+      department: sales
+
+tests:
+  - name: Human users can invoke parent, only admin can bypass directly to child/grandchild
+    input:
+      principals: [alice_human, bob_human]
+      resources: [agent_parent_eng, agent_child_eng, agent_grandchild_eng]
+      actions: [discover, invoke]
+    expected:
+      - principal: alice_human
+        resource: agent_parent_eng
+        actions: { discover: EFFECT_ALLOW, invoke: EFFECT_ALLOW }
+      - principal: alice_human
+        resource: agent_child_eng
+        actions: { discover: EFFECT_ALLOW, invoke: EFFECT_ALLOW }
+      - principal: alice_human
+        resource: agent_grandchild_eng
+        actions: { discover: EFFECT_ALLOW, invoke: EFFECT_ALLOW }
+      - principal: bob_human
+        resource: agent_parent_eng
+        actions: { discover: EFFECT_ALLOW, invoke: EFFECT_ALLOW }
+      - principal: bob_human
+        resource: agent_child_eng
+        actions: { discover: EFFECT_ALLOW, invoke: EFFECT_DENY }
+      - principal: bob_human
+        resource: agent_grandchild_eng
+        actions: { discover: EFFECT_ALLOW, invoke: EFFECT_DENY }
+
+  - name: Strict parent -> child -> grandchild delegation hierarchy and no skipping/loops
+    input:
+      principals: [parent_obo, child_obo, grandchild_obo]
+      resources: [agent_parent_eng, agent_child_eng, agent_grandchild_eng]
+      actions: [invoke]
+    expected:
+      - principal: parent_obo
+        resource: agent_parent_eng
+        actions: { invoke: EFFECT_DENY }
+      - principal: parent_obo
+        resource: agent_child_eng
+        actions: { invoke: EFFECT_ALLOW }
+      - principal: parent_obo
+        resource: agent_grandchild_eng
+        actions: { invoke: EFFECT_DENY }
+      - principal: child_obo
+        resource: agent_parent_eng
+        actions: { invoke: EFFECT_DENY }
+      - principal: child_obo
+        resource: agent_child_eng
+        actions: { invoke: EFFECT_DENY }
+      - principal: child_obo
+        resource: agent_grandchild_eng
+        actions: { invoke: EFFECT_ALLOW }
+      - principal: grandchild_obo
+        resource: agent_parent_eng
+        actions: { invoke: EFFECT_DENY }
+      - principal: grandchild_obo
+        resource: agent_child_eng
+        actions: { invoke: EFFECT_DENY }
+      - principal: grandchild_obo
+        resource: agent_grandchild_eng
+        actions: { invoke: EFFECT_DENY }
+
+  - name: Cross-department and over-depth A2A invocations are denied
+    input:
+      principals: [parent_obo, parent_obo_cross_dept, over_depth_4]
+      resources: [agent_child_eng, agent_child_sales]
+      actions: [invoke]
+    expected:
+      - principal: parent_obo
+        resource: agent_child_eng
+        actions: { invoke: EFFECT_ALLOW }
+      - principal: parent_obo
+        resource: agent_child_sales
+        actions: { invoke: EFFECT_DENY }
+      - principal: parent_obo_cross_dept
+        resource: agent_child_eng
+        actions: { invoke: EFFECT_DENY }
+      - principal: over_depth_4
+        resource: agent_child_eng
+        actions: { invoke: EFFECT_DENY }

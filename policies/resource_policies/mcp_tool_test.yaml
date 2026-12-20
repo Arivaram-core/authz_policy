@@ -1,0 +1,256 @@
+name: MCPToolPolicyTests
+description: Verify MCP tool least-privilege intersection across humans, autonomous agents, and 1/2/3-hop OBO chains
+
+principals:
+  alice:
+    id: alice
+    roles: [admin]
+    attr:
+      department: engineering
+
+  bob:
+    id: bob
+    roles: [editor]
+    attr:
+      department: engineering
+
+  charlie:
+    id: charlie
+    roles: [viewer]
+    attr:
+      department: sales
+
+  eng_agent:
+    id: service-account-agent-demo-engineering
+    roles: [agent, editor]
+    attr:
+      department: engineering
+      workload_identity: "true"
+      agent_runtime: agent-substrate
+      agent_tier: parent
+
+  unverified_agent:
+    id: service-account-unverified
+    roles: [agent, editor]
+    attr:
+      department: engineering
+
+  alice_via_parent:
+    id: alice
+    roles: [admin]
+    attr:
+      department: engineering
+      is_delegated: true
+      delegation_depth: 1
+      actor_chain: ["agent-parent"]
+      actor_tiers: ["parent"]
+      actor_roles: ["editor"]
+      actor_departments: ["engineering"]
+      leaf_actor: agent-parent
+      leaf_actor_tier: parent
+      all_actors_verified: true
+
+  alice_via_parent_child:
+    id: alice
+    roles: [admin]
+    attr:
+      department: engineering
+      is_delegated: true
+      delegation_depth: 2
+      actor_chain: ["agent-parent", "agent-child"]
+      actor_tiers: ["parent", "child"]
+      actor_roles: ["editor", "editor"]
+      actor_departments: ["engineering", "engineering"]
+      leaf_actor: agent-child
+      leaf_actor_tier: child
+      all_actors_verified: true
+
+  alice_via_grandchild:
+    id: alice
+    roles: [admin]
+    attr:
+      department: engineering
+      is_delegated: true
+      delegation_depth: 3
+      actor_chain: ["agent-parent", "agent-child", "agent-grandchild"]
+      actor_tiers: ["parent", "child", "grandchild"]
+      actor_roles: ["editor", "editor", "viewer"]
+      actor_departments: ["engineering", "engineering", "engineering"]
+      leaf_actor: agent-grandchild
+      leaf_actor_tier: grandchild
+      all_actors_verified: true
+
+  over_depth_4:
+    id: alice
+    roles: [admin]
+    attr:
+      department: engineering
+      is_delegated: true
+      delegation_depth: 4
+      actor_chain: ["a1", "a2", "a3", "a4"]
+      actor_tiers: ["parent", "child", "grandchild", "grandchild"]
+      actor_roles: ["editor", "editor", "editor", "editor"]
+      actor_departments: ["engineering", "engineering", "engineering", "engineering"]
+      all_actors_verified: true
+
+resources:
+  mcp_session:
+    kind: mcp_tool
+    id: session
+    attr:
+      risk_level: read
+      department: ""
+
+  tool_whoami:
+    kind: mcp_tool
+    id: whoami
+    attr:
+      risk_level: read
+      department: ""
+
+  tool_get_eng:
+    kind: mcp_tool
+    id: get_document
+    attr:
+      risk_level: read
+      department: engineering
+
+  tool_get_sales:
+    kind: mcp_tool
+    id: get_document
+    attr:
+      risk_level: read
+      department: sales
+
+  tool_update_eng:
+    kind: mcp_tool
+    id: update_document
+    attr:
+      risk_level: write
+      department: engineering
+
+  tool_delete_eng:
+    kind: mcp_tool
+    id: delete_document
+    attr:
+      risk_level: destructive
+      department: engineering
+
+tests:
+  - name: Human roles enforce read/write/destructive MCP tool levels
+    input:
+      principals: [alice, bob, charlie]
+      resources: [tool_whoami, tool_get_eng, tool_update_eng, tool_delete_eng]
+      actions: [invoke]
+    expected:
+      - principal: alice
+        resource: tool_whoami
+        actions: { invoke: EFFECT_ALLOW }
+      - principal: alice
+        resource: tool_get_eng
+        actions: { invoke: EFFECT_ALLOW }
+      - principal: alice
+        resource: tool_update_eng
+        actions: { invoke: EFFECT_ALLOW }
+      - principal: alice
+        resource: tool_delete_eng
+        actions: { invoke: EFFECT_ALLOW }
+      - principal: bob
+        resource: tool_whoami
+        actions: { invoke: EFFECT_ALLOW }
+      - principal: bob
+        resource: tool_get_eng
+        actions: { invoke: EFFECT_ALLOW }
+      - principal: bob
+        resource: tool_update_eng
+        actions: { invoke: EFFECT_ALLOW }
+      - principal: bob
+        resource: tool_delete_eng
+        actions: { invoke: EFFECT_DENY }
+      - principal: charlie
+        resource: tool_whoami
+        actions: { invoke: EFFECT_ALLOW }
+      - principal: charlie
+        resource: tool_get_eng
+        actions: { invoke: EFFECT_ALLOW }
+      - principal: charlie
+        resource: tool_update_eng
+        actions: { invoke: EFFECT_DENY }
+      - principal: charlie
+        resource: tool_delete_eng
+        actions: { invoke: EFFECT_DENY }
+
+  - name: Handshake and list allowed for verified principals, denied for unverified/over-depth
+    input:
+      principals: [alice, eng_agent, unverified_agent, alice_via_parent, over_depth_4]
+      resources: [mcp_session]
+      actions: [handshake, list]
+    expected:
+      - principal: alice
+        resource: mcp_session
+        actions: { handshake: EFFECT_ALLOW, list: EFFECT_ALLOW }
+      - principal: eng_agent
+        resource: mcp_session
+        actions: { handshake: EFFECT_ALLOW, list: EFFECT_ALLOW }
+      - principal: unverified_agent
+        resource: mcp_session
+        actions: { handshake: EFFECT_DENY, list: EFFECT_DENY }
+      - principal: alice_via_parent
+        resource: mcp_session
+        actions: { handshake: EFFECT_ALLOW, list: EFFECT_ALLOW }
+      - principal: over_depth_4
+        resource: mcp_session
+        actions: { handshake: EFFECT_DENY, list: EFFECT_DENY }
+
+  - name: OBO 1-hop and 2-hop allow eng read/write, deny sales and delete
+    input:
+      principals: [alice_via_parent, alice_via_parent_child]
+      resources: [tool_get_eng, tool_get_sales, tool_update_eng, tool_delete_eng]
+      actions: [invoke]
+    expected:
+      - principal: alice_via_parent
+        resource: tool_get_eng
+        actions: { invoke: EFFECT_ALLOW }
+      - principal: alice_via_parent
+        resource: tool_get_sales
+        actions: { invoke: EFFECT_DENY }
+      - principal: alice_via_parent
+        resource: tool_update_eng
+        actions: { invoke: EFFECT_ALLOW }
+      - principal: alice_via_parent
+        resource: tool_delete_eng
+        actions: { invoke: EFFECT_DENY }
+      - principal: alice_via_parent_child
+        resource: tool_get_eng
+        actions: { invoke: EFFECT_ALLOW }
+      - principal: alice_via_parent_child
+        resource: tool_get_sales
+        actions: { invoke: EFFECT_DENY }
+      - principal: alice_via_parent_child
+        resource: tool_update_eng
+        actions: { invoke: EFFECT_ALLOW }
+      - principal: alice_via_parent_child
+        resource: tool_delete_eng
+        actions: { invoke: EFFECT_DENY }
+
+  - name: OBO 3-hop grandchild viewer is read-only in engineering
+    input:
+      principals: [alice_via_grandchild]
+      resources: [tool_whoami, tool_get_eng, tool_get_sales, tool_update_eng, tool_delete_eng]
+      actions: [invoke]
+    expected:
+      - principal: alice_via_grandchild
+        resource: tool_whoami
+        actions: { invoke: EFFECT_ALLOW }
+      - principal: alice_via_grandchild
+        resource: tool_get_eng
+        actions: { invoke: EFFECT_ALLOW }
+      - principal: alice_via_grandchild
+        resource: tool_get_sales
+        actions: { invoke: EFFECT_DENY }
+      - principal: alice_via_grandchild
+        resource: tool_update_eng
+        actions: { invoke: EFFECT_DENY }
+      - principal: alice_via_grandchild
+        resource: tool_delete_eng
+        actions: { invoke: EFFECT_DENY }

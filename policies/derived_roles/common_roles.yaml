@@ -32,3 +32,13 @@ derivedRoles:
               - expr: "'workload_identity' in request.principal.attr && request.principal.attr.workload_identity == 'true'"
               - expr: "'agent_runtime' in request.principal.attr && request.principal.attr.agent_runtime == 'agent-substrate'"
               - expr: "'department' in request.resource.attr && 'department' in request.principal.attr && request.resource.attr.department == request.principal.attr.department"
+
+    - name: verified_delegated_principal
+      parentRoles: ["*"]
+      condition:
+        match:
+          all:
+            of:
+              - expr: "'is_delegated' in request.principal.attr && request.principal.attr.is_delegated == true"
+              - expr: "'delegation_depth' in request.principal.attr && request.principal.attr.delegation_depth >= 1 && request.principal.attr.delegation_depth <= 3"
+              - expr: "'all_actors_verified' in request.principal.attr && request.principal.attr.all_actors_verified == true"

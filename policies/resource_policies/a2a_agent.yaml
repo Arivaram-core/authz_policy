@@ -1,0 +1,125 @@
+apiVersion: api.cerbos.dev/v1
+resourcePolicy:
+  version: "default"
+  resource: "a2a_agent"
+  importDerivedRoles:
+    - common_roles
+  rules:
+    # ------------------------------------------------------------------
+    # Multi-agent A2A guardrails (parent -> child -> grandchild)
+    # ------------------------------------------------------------------
+    # 1. Require verified Agent Substrate workload identity for autonomous agents
+    - actions: ["*"]
+      effect: EFFECT_DENY
+      roles:
+        - "*"
+      condition:
+        match:
+          all:
+            of:
+              - expr: "'agent' in request.principal.roles"
+              - any:
+                  of:
+                    - expr: "!('workload_identity' in request.principal.attr) || request.principal.attr.workload_identity != 'true'"
+                    - expr: "!('agent_runtime' in request.principal.attr) || request.principal.attr.agent_runtime != 'agent-substrate'"
+
+    # 2. Require verified nested actor chain within max delegation depth 3
+    - actions: ["*"]
+      effect: EFFECT_DENY
+      roles:
+        - "*"
+      condition:
+        match:
+          all:
+            of:
+              - expr: "'is_delegated' in request.principal.attr && request.principal.attr.is_delegated == true"
+              - any:
+                  of:
+                    - expr: "!('delegation_depth' in request.principal.attr) || request.principal.attr.delegation_depth < 1 || request.principal.attr.delegation_depth > 3"
+                    - expr: "!('all_actors_verified' in request.principal.attr) || request.principal.attr.all_actors_verified != true"
+
+    # 3. Anti-loop: deny invoking an agent already present in the nested actor chain
+    - actions: ["invoke"]
+      effect: EFFECT_DENY
+      roles:
+        - "*"
+      condition:
+        match:
+          all:
+            of:
+              - expr: "'is_delegated' in request.principal.attr && request.principal.attr.is_delegated == true"
+              - expr: "'agent_name' in request.resource.attr && 'actor_chain' in request.principal.attr && request.resource.attr.agent_name in request.principal.attr.actor_chain"
+
+    # 4. Enforce department boundary across caller and every actor in the chain
+    - actions: ["invoke"]
+      effect: EFFECT_DENY
+      roles:
+        - "*"
+      condition:
+        match:
+          all:
+            of:
+              - any:
+                  of:
+                    - expr: "'agent' in request.principal.roles"
+                    - expr: "'is_delegated' in request.principal.attr && request.principal.attr.is_delegated == true"
+              - any:
+                  of:
+                    - expr: "!('department' in request.resource.attr) || !('department' in request.principal.attr) || request.resource.attr.department != request.principal.attr.department"
+                    - expr: "'is_delegated' in request.principal.attr && request.principal.attr.is_delegated == true && (!('actor_departments' in request.principal.attr) || !request.principal.attr.actor_departments.all(d, d == request.resource.attr.department))"
+
+    # 5a. Hierarchy rule: only direct human users may invoke `parent` agents
+    - actions: ["invoke"]
+      effect: EFFECT_DENY
+      roles:
+        - "*"
+      condition:
+        match:
+          all:
+            of:
+              - expr: "'agent_tier' in request.resource.attr && request.resource.attr.agent_tier == 'parent'"
+              - any:
+                  of:
+                    - expr: "'agent' in request.principal.roles"
+                    - expr: "'is_delegated' in request.principal.attr && request.principal.attr.is_delegated == true"
+
+    # 5b. Hierarchy rule: `child` agents may only be invoked by direct admin,
+    #     direct `parent` agent, or 1-hop delegated `parent` actor
+    - actions: ["invoke"]
+      effect: EFFECT_DENY
+      roles:
+        - "*"
+      condition:
+        match:
+          all:
+            of:
+              - expr: "'agent_tier' in request.resource.attr && request.resource.attr.agent_tier == 'child'"
+              - expr: "!((!('is_delegated' in request.principal.attr) || request.principal.attr.is_delegated == false) && !('agent' in request.principal.roles) && 'admin' in request.principal.roles)"
+              - expr: "!('agent' in request.principal.roles && 'agent_tier' in request.principal.attr && request.principal.attr.agent_tier == 'parent')"
+              - expr: "!('is_delegated' in request.principal.attr && request.principal.attr.is_delegated == true && 'delegation_depth' in request.principal.attr && request.principal.attr.delegation_depth == 1 && 'leaf_actor_tier' in request.principal.attr && request.principal.attr.leaf_actor_tier == 'parent')"
+
+    # 5c. Hierarchy rule: `grandchild` agents may only be invoked by direct admin,
+    #     direct `child` agent, or 2-hop delegated `parent -> child` actor chain
+    - actions: ["invoke"]
+      effect: EFFECT_DENY
+      roles:
+        - "*"
+      condition:
+        match:
+          all:
+            of:
+              - expr: "'agent_tier' in request.resource.attr && request.resource.attr.agent_tier == 'grandchild'"
+              - expr: "!((!('is_delegated' in request.principal.attr) || request.principal.attr.is_delegated == false) && !('agent' in request.principal.roles) && 'admin' in request.principal.roles)"
+              - expr: "!('agent' in request.principal.roles && 'agent_tier' in request.principal.attr && request.principal.attr.agent_tier == 'child')"
+              - expr: "!('is_delegated' in request.principal.attr && request.principal.attr.is_delegated == true && 'delegation_depth' in request.principal.attr && request.principal.attr.delegation_depth == 2 && 'leaf_actor_tier' in request.principal.attr && request.principal.attr.leaf_actor_tier == 'child')"
+
+    # ------------------------------------------------------------------
+    # Baseline allow rules (filtered by hierarchy/cycle/dept DENY rules)
+    # ------------------------------------------------------------------
+    - actions: ["discover", "invoke"]
+      effect: EFFECT_ALLOW
+      roles:
+        - admin
+        - editor
+        - viewer
+        - agent
