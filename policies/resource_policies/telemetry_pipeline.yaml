@@ -1,0 +1,88 @@
+apiVersion: api.cerbos.dev/v1
+resourcePolicy:
+  version: "default"
+  resource: "telemetry_pipeline"
+  importDerivedRoles:
+    - common_roles
+  rules:
+    # ------------------------------------------------------------------
+    # Telemetry & SIEM Guardrails (OTEL Collector + UTMStack)
+    # ------------------------------------------------------------------
+    # 1. Require verified Agent Substrate workload identity for autonomous agents
+    - actions: ["*"]
+      effect: EFFECT_DENY
+      roles:
+        - "*"
+      condition:
+        match:
+          all:
+            of:
+              - expr: "'agent' in request.principal.roles"
+              - any:
+                  of:
+                    - expr: "!('workload_identity' in request.principal.attr) || request.principal.attr.workload_identity != 'true'"
+                    - expr: "!('agent_runtime' in request.principal.attr) || request.principal.attr.agent_runtime != 'agent-substrate'"
+
+    # 2. Require verified nested actor chain within max delegation depth 3
+    - actions: ["*"]
+      effect: EFFECT_DENY
+      roles:
+        - "*"
+      condition:
+        match:
+          all:
+            of:
+              - expr: "'is_delegated' in request.principal.attr && request.principal.attr.is_delegated == true"
+              - any:
+                  of:
+                    - expr: "!('delegation_depth' in request.principal.attr) || request.principal.attr.delegation_depth < 1 || request.principal.attr.delegation_depth > 3"
+                    - expr: "!('all_actors_verified' in request.principal.attr) || request.principal.attr.all_actors_verified != true"
+
+    # 3. Log ingestion: only direct telemetry-writer (OTEL Collector) or direct admin
+    - actions: ["ingest"]
+      effect: EFFECT_DENY
+      roles:
+        - "*"
+      condition:
+        match:
+          any:
+            of:
+              - expr: "!('telemetry-writer' in request.principal.roles || 'admin' in request.principal.roles)"
+              - expr: "'agent' in request.principal.roles"
+              - expr: "'is_delegated' in request.principal.attr && request.principal.attr.is_delegated == true"
+
+    # 4. Admin actions (reset counters / pipeline admin): direct admin only
+    - actions: ["admin"]
+      effect: EFFECT_DENY
+      roles:
+        - "*"
+      condition:
+        match:
+          any:
+            of:
+              - expr: "!('admin' in request.principal.roles)"
+              - expr: "'agent' in request.principal.roles"
+              - expr: "'is_delegated' in request.principal.attr && request.principal.attr.is_delegated == true"
+
+    # 5. Read telemetry/SIEM stats: block autonomous agents & delegated OBO chains
+    - actions: ["read"]
+      effect: EFFECT_DENY
+      roles:
+        - "*"
+      condition:
+        match:
+          any:
+            of:
+              - expr: "'agent' in request.principal.roles"
+              - expr: "'is_delegated' in request.principal.attr && request.principal.attr.is_delegated == true"
+
+    # ------------------------------------------------------------------
+    # Baseline allow rules (filtered by the EFFECT_DENY guardrails above)
+    # ------------------------------------------------------------------
+    - actions: ["ingest", "read", "admin"]
+      effect: EFFECT_ALLOW
+      roles:
+        - admin
+        - editor
+        - viewer
+        - telemetry-writer

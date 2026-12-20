@@ -1,0 +1,134 @@
+name: TelemetryPipelinePolicyTests
+description: Verify OTEL Collector and UTMStack RBAC, service-account ingest, and agent/OBO restrictions
+principals:
+  alice_admin:
+    id: alice
+    roles: ["admin"]
+    attr:
+      department: engineering
+  otel_writer:
+    id: service-account-otel-collector
+    roles: ["telemetry-writer"]
+    attr:
+      department: platform
+  bob_editor:
+    id: bob
+    roles: ["editor"]
+    attr:
+      department: engineering
+  charlie_viewer:
+    id: charlie
+    roles: ["viewer"]
+    attr:
+      department: sales
+  verified_agent:
+    id: agent-demo-engineering
+    roles: ["agent", "editor"]
+    attr:
+      department: engineering
+      workload_identity: "true"
+      agent_runtime: agent-substrate
+  unverified_agent:
+    id: rogue-agent
+    roles: ["agent", "admin"]
+    attr:
+      department: engineering
+      workload_identity: "false"
+      agent_runtime: unknown
+  obo_1hop:
+    id: alice
+    roles: ["admin"]
+    attr:
+      department: engineering
+      is_delegated: true
+      delegation_depth: 1
+      all_actors_verified: true
+      actor_chain: ["agent-parent"]
+      actor_tiers: ["parent"]
+      actor_roles: ["editor"]
+      actor_departments: ["engineering"]
+
+resources:
+  utmstack_res:
+    kind: telemetry_pipeline
+    id: utmstack
+    attr:
+      target: utmstack
+      path: /v1/logs
+  otel_res:
+    kind: telemetry_pipeline
+    id: otel
+    attr:
+      target: otel
+      path: /v1/logs
+
+tests:
+  - name: Admin has full ingest, read, and admin access
+    input:
+      principals: ["alice_admin"]
+      resources: ["utmstack_res", "otel_res"]
+      actions: ["ingest", "read", "admin"]
+    expected:
+      - principal: alice_admin
+        resource: utmstack_res
+        actions: { ingest: EFFECT_ALLOW, read: EFFECT_ALLOW, admin: EFFECT_ALLOW }
+      - principal: alice_admin
+        resource: otel_res
+        actions: { ingest: EFFECT_ALLOW, read: EFFECT_ALLOW, admin: EFFECT_ALLOW }
+
+  - name: OTEL service account can ingest and read, not admin
+    input:
+      principals: ["otel_writer"]
+      resources: ["utmstack_res", "otel_res"]
+      actions: ["ingest", "read", "admin"]
+    expected:
+      - principal: otel_writer
+        resource: utmstack_res
+        actions: { ingest: EFFECT_ALLOW, read: EFFECT_ALLOW, admin: EFFECT_DENY }
+      - principal: otel_writer
+        resource: otel_res
+        actions: { ingest: EFFECT_ALLOW, read: EFFECT_ALLOW, admin: EFFECT_DENY }
+
+  - name: Editor and viewer can read stats, cannot ingest or admin
+    input:
+      principals: ["bob_editor", "charlie_viewer"]
+      resources: ["utmstack_res", "otel_res"]
+      actions: ["ingest", "read", "admin"]
+    expected:
+      - principal: bob_editor
+        resource: utmstack_res
+        actions: { ingest: EFFECT_DENY, read: EFFECT_ALLOW, admin: EFFECT_DENY }
+      - principal: bob_editor
+        resource: otel_res
+        actions: { ingest: EFFECT_DENY, read: EFFECT_ALLOW, admin: EFFECT_DENY }
+      - principal: charlie_viewer
+        resource: utmstack_res
+        actions: { ingest: EFFECT_DENY, read: EFFECT_ALLOW, admin: EFFECT_DENY }
+      - principal: charlie_viewer
+        resource: otel_res
+        actions: { ingest: EFFECT_DENY, read: EFFECT_ALLOW, admin: EFFECT_DENY }
+
+  - name: Agents and delegated OBO chains denied all telemetry actions
+    input:
+      principals: ["verified_agent", "unverified_agent", "obo_1hop"]
+      resources: ["utmstack_res", "otel_res"]
+      actions: ["ingest", "read", "admin"]
+    expected:
+      - principal: verified_agent
+        resource: utmstack_res
+        actions: { ingest: EFFECT_DENY, read: EFFECT_DENY, admin: EFFECT_DENY }
+      - principal: verified_agent
+        resource: otel_res
+        actions: { ingest: EFFECT_DENY, read: EFFECT_DENY, admin: EFFECT_DENY }
+      - principal: unverified_agent
+        resource: utmstack_res
+        actions: { ingest: EFFECT_DENY, read: EFFECT_DENY, admin: EFFECT_DENY }
+      - principal: unverified_agent
+        resource: otel_res
+        actions: { ingest: EFFECT_DENY, read: EFFECT_DENY, admin: EFFECT_DENY }
+      - principal: obo_1hop
+        resource: utmstack_res
+        actions: { ingest: EFFECT_DENY, read: EFFECT_DENY, admin: EFFECT_DENY }
+      - principal: obo_1hop
+        resource: otel_res
+        actions: { ingest: EFFECT_DENY, read: EFFECT_DENY, admin: EFFECT_DENY }

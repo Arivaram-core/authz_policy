@@ -1,0 +1,159 @@
+name: LLMModelPolicyTests
+description: Verify LLM model routing RBAC, delegated frontier restriction, and token budget cap (LLM10:2025)
+
+principals:
+  alice:
+    id: alice
+    roles: [admin]
+    attr:
+      department: engineering
+
+  charlie:
+    id: charlie
+    roles: [viewer]
+    attr:
+      department: sales
+
+  eng_agent:
+    id: agent-demo-engineering
+    roles: [agent, editor]
+    attr:
+      department: engineering
+      workload_identity: "true"
+      agent_runtime: agent-substrate
+
+  unverified_agent:
+    id: unverified
+    roles: [agent, editor]
+    attr:
+      department: engineering
+
+  alice_1hop_parent:
+    id: alice
+    roles: [admin]
+    attr:
+      department: engineering
+      is_delegated: true
+      delegation_depth: 1
+      actor_chain: ["agent-parent"]
+      actor_tiers: ["parent"]
+      actor_roles: ["editor"]
+      actor_departments: ["engineering"]
+      all_actors_verified: true
+
+  alice_3hop_grandchild:
+    id: alice
+    roles: [admin]
+    attr:
+      department: engineering
+      is_delegated: true
+      delegation_depth: 3
+      actor_chain: ["agent-parent", "agent-child", "agent-grandchild"]
+      actor_tiers: ["parent", "child", "grandchild"]
+      actor_roles: ["editor", "editor", "viewer"]
+      actor_departments: ["engineering", "engineering", "engineering"]
+      all_actors_verified: true
+
+resources:
+  catalog:
+    kind: llm_model
+    id: catalog
+    attr:
+      model_tier: standard
+      max_tokens: 0
+
+  mini_ok:
+    kind: llm_model
+    id: gpt-4o-mini
+    attr:
+      model_tier: standard
+      max_tokens: 1024
+
+  frontier_ok:
+    kind: llm_model
+    id: gpt-4o
+    attr:
+      model_tier: frontier
+      max_tokens: 1024
+
+  frontier_over_budget:
+    kind: llm_model
+    id: gpt-4o
+    attr:
+      model_tier: frontier
+      max_tokens: 8192
+
+tests:
+  - name: Humans enforce frontier tier by role while direct admin can exceed agent cap
+    input:
+      principals: [alice, charlie]
+      resources: [catalog, mini_ok, frontier_ok, frontier_over_budget]
+      actions: [list, invoke]
+    expected:
+      - principal: alice
+        resource: catalog
+        actions: { list: EFFECT_ALLOW, invoke: EFFECT_ALLOW }
+      - principal: alice
+        resource: mini_ok
+        actions: { list: EFFECT_ALLOW, invoke: EFFECT_ALLOW }
+      - principal: alice
+        resource: frontier_ok
+        actions: { list: EFFECT_ALLOW, invoke: EFFECT_ALLOW }
+      - principal: alice
+        resource: frontier_over_budget
+        actions: { list: EFFECT_ALLOW, invoke: EFFECT_ALLOW }
+      - principal: charlie
+        resource: catalog
+        actions: { list: EFFECT_ALLOW, invoke: EFFECT_ALLOW }
+      - principal: charlie
+        resource: mini_ok
+        actions: { list: EFFECT_ALLOW, invoke: EFFECT_ALLOW }
+      - principal: charlie
+        resource: frontier_ok
+        actions: { list: EFFECT_ALLOW, invoke: EFFECT_DENY }
+      - principal: charlie
+        resource: frontier_over_budget
+        actions: { list: EFFECT_ALLOW, invoke: EFFECT_DENY }
+
+  - name: Delegated 1-hop vs 3-hop viewer grandchild and token cap
+    input:
+      principals: [eng_agent, unverified_agent, alice_1hop_parent, alice_3hop_grandchild]
+      resources: [mini_ok, frontier_ok, frontier_over_budget]
+      actions: [invoke]
+    expected:
+      - principal: eng_agent
+        resource: mini_ok
+        actions: { invoke: EFFECT_ALLOW }
+      - principal: eng_agent
+        resource: frontier_ok
+        actions: { invoke: EFFECT_ALLOW }
+      - principal: eng_agent
+        resource: frontier_over_budget
+        actions: { invoke: EFFECT_DENY }
+      - principal: unverified_agent
+        resource: mini_ok
+        actions: { invoke: EFFECT_DENY }
+      - principal: unverified_agent
+        resource: frontier_ok
+        actions: { invoke: EFFECT_DENY }
+      - principal: unverified_agent
+        resource: frontier_over_budget
+        actions: { invoke: EFFECT_DENY }
+      - principal: alice_1hop_parent
+        resource: mini_ok
+        actions: { invoke: EFFECT_ALLOW }
+      - principal: alice_1hop_parent
+        resource: frontier_ok
+        actions: { invoke: EFFECT_ALLOW }
+      - principal: alice_1hop_parent
+        resource: frontier_over_budget
+        actions: { invoke: EFFECT_DENY }
+      - principal: alice_3hop_grandchild
+        resource: mini_ok
+        actions: { invoke: EFFECT_ALLOW }
+      - principal: alice_3hop_grandchild
+        resource: frontier_ok
+        actions: { invoke: EFFECT_DENY }
+      - principal: alice_3hop_grandchild
+        resource: frontier_over_budget
+        actions: { invoke: EFFECT_DENY }

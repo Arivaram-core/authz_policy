@@ -1,0 +1,82 @@
+apiVersion: api.cerbos.dev/v1
+resourcePolicy:
+  version: "default"
+  resource: "llm_model"
+  importDerivedRoles:
+    - common_roles
+  rules:
+    # ------------------------------------------------------------------
+    # LLM Routing Guardrails (AgentGateway + Cerbos)
+    # ------------------------------------------------------------------
+    # 1. Require verified Agent Substrate workload identity for autonomous agents
+    - actions: ["*"]
+      effect: EFFECT_DENY
+      roles:
+        - "*"
+      condition:
+        match:
+          all:
+            of:
+              - expr: "'agent' in request.principal.roles"
+              - any:
+                  of:
+                    - expr: "!('workload_identity' in request.principal.attr) || request.principal.attr.workload_identity != 'true'"
+                    - expr: "!('agent_runtime' in request.principal.attr) || request.principal.attr.agent_runtime != 'agent-substrate'"
+
+    # 2. Require verified nested actor chain within max delegation depth 3
+    - actions: ["*"]
+      effect: EFFECT_DENY
+      roles:
+        - "*"
+      condition:
+        match:
+          all:
+            of:
+              - expr: "'is_delegated' in request.principal.attr && request.principal.attr.is_delegated == true"
+              - any:
+                  of:
+                    - expr: "!('delegation_depth' in request.principal.attr) || request.principal.attr.delegation_depth < 1 || request.principal.attr.delegation_depth > 3"
+                    - expr: "!('all_actors_verified' in request.principal.attr) || request.principal.attr.all_actors_verified != true"
+
+    # 3. Block frontier models for viewer-only users and delegated chains
+    #    containing a viewer actor or grandchild agent
+    - actions: ["invoke"]
+      effect: EFFECT_DENY
+      roles:
+        - "*"
+      condition:
+        match:
+          all:
+            of:
+              - expr: "'model_tier' in request.resource.attr && request.resource.attr.model_tier == 'frontier'"
+              - any:
+                  of:
+                    - expr: "!('admin' in request.principal.roles || 'editor' in request.principal.roles)"
+                    - expr: "'is_delegated' in request.principal.attr && request.principal.attr.is_delegated == true && (!('actor_roles' in request.principal.attr) || 'viewer' in request.principal.attr.actor_roles)"
+                    - expr: "'is_delegated' in request.principal.attr && request.principal.attr.is_delegated == true && ('actor_tiers' in request.principal.attr && 'grandchild' in request.principal.attr.actor_tiers)"
+
+    # 4. Cap max_tokens at 4096 for autonomous agents and delegated calls (LLM10:2025)
+    - actions: ["invoke"]
+      effect: EFFECT_DENY
+      roles:
+        - "*"
+      condition:
+        match:
+          all:
+            of:
+              - expr: "'max_tokens' in request.resource.attr && request.resource.attr.max_tokens > 4096"
+              - any:
+                  of:
+                    - expr: "'agent' in request.principal.roles"
+                    - expr: "'is_delegated' in request.principal.attr && request.principal.attr.is_delegated == true"
+
+    # ------------------------------------------------------------------
+    # Baseline allow rules (filtered by the EFFECT_DENY guardrails above)
+    # ------------------------------------------------------------------
+    - actions: ["list", "invoke"]
+      effect: EFFECT_ALLOW
+      roles:
+        - admin
+        - editor
+        - viewer
+        - agent
