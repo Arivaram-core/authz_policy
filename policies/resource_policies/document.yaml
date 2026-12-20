@@ -1,0 +1,26 @@
+apiVersion: api.cerbos.dev/v1
+resourcePolicy:
+  version: "default"
+  resource: "document"
+  importDerivedRoles:
+    - common_roles
+  rules:
+    - actions: ["*"]
+      effect: EFFECT_ALLOW
+      roles:
+        - admin
+
+    - actions: ["list", "read", "create"]
+      effect: EFFECT_ALLOW
+      roles:
+        - editor
+
+    - actions: ["update"]
+      effect: EFFECT_ALLOW
+      derivedRoles:
+        - department_editor
+
+    - actions: ["list", "read"]
+      effect: EFFECT_ALLOW
+      roles:
+        - viewer
